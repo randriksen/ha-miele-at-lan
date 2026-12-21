@@ -272,6 +272,7 @@ For the Energy dashboard, go to **Settings** > **Dashboards** > **Energy**. Use 
 
 For a tumble dryer that reports no energy use, use a smart plug that measures power instead.
 
+- **Estimated energy consumption** and **Estimated water consumption** for the current or last programme: dishwashers that do not share their own counters but do share live machine data (seen on a G7365). Home Assistant works them out from the flow meter and the time the heater is on, read every 15 seconds while a programme runs. They are estimates, the energy one more so. These dishwashers also get **Rinse aid low** and **Salt low** (the salt one has not been seen turning on yet).
 - **Energy forecast** and **Water forecast**: the appliance's forecast for the selected programme, in %. The Miele app shows 100 % as five drops. Seen on a WCI660 washing machine (energy and water) and on G7655, G7197 and G7650 dishwashers (energy only). They appear once the appliance first reports a forecast. After a Home Assistant restart they keep their last value until the appliance is read again. A washing machine or dryer is read about every 10 minutes and never woken, so a new selection can take up to 10 minutes to show. A dishwasher's value updates only while it is on. The value stays after the programme ends. They are not meant for the Energy dashboard.
 
 ### Notifications and automations

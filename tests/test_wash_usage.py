@@ -1,0 +1,240 @@
+"""Water and energy worked out from a dishwasher's live machine data (2/196).
+
+g7365_wash_196.json is the second half of a wash on a G7365 (EK037, FW 04.05),
+read every 15 s next to the Miele cloud's whole litres and tenths of a kWh.
+The appliance never answers 2/1585.
+"""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from custom_components.miele_lan import binary_sensor as binary_mod
+from custom_components.miele_lan import coordinator as coordinator_mod
+from custom_components.miele_lan import sensor as sensor_mod
+from custom_components.miele_lan.const import MieleAppliance
+from custom_components.miele_lan.wash_usage import WashUsage, parse_service_attributes
+from tests.support import fake_entry, fixture_bytes, fixture_json
+
+FAB = "000000000001"
+CONTEXT = fixture_bytes("g7310_dop2_196.hex")
+
+
+def _rows(heater: int, flow: int) -> dict[int, int]:
+    return {14: heater, 17: flow}
+
+
+def _started() -> WashUsage:
+    usage = WashUsage()
+    usage.set_status(3)
+    usage.set_status(5)
+    return usage
+
+
+def test_rows_of_a_real_answer() -> None:
+    rows = parse_service_attributes(CONTEXT)
+    assert rows is not None
+    assert (rows[14], rows[15], rows[17]) == (0, 220, 769)
+
+
+@pytest.mark.parametrize("payload", [b"", b"\x00" * 12, fixture_bytes("g7655_dop2_1584.hex")])
+def test_other_answers_are_not_machine_data(payload: bytes) -> None:
+    assert parse_service_attributes(payload) is None
+
+
+def test_recorded_wash_matches_the_cloud() -> None:
+    samples = fixture_json("g7365_wash_196.json")
+    usage = _started()
+    for s in samples:
+        usage.add_sample(_rows(s["heater"], s["flow"]), s["t"])
+    litres = samples[-1]["cloud_litres"] - samples[0]["cloud_litres"]
+    kwh = samples[-1]["cloud_kwh"] - samples[0]["cloud_kwh"]
+    # Both cloud readings are rounded, so their difference is off by up to one step.
+    assert usage.litres == pytest.approx(litres, abs=1)
+    assert usage.energy_kwh == pytest.approx(kwh, abs=0.1)
+
+
+def test_last_fill_of_the_previous_wash_is_not_counted() -> None:
+    usage = _started()
+    for t, flow in enumerate((769, 769, 0, 100, 250)):
+        usage.add_sample(_rows(0, flow), t * 15)
+    assert usage.litres == 1.0
+
+
+def test_a_new_programme_starts_from_zero_but_a_pause_does_not() -> None:
+    usage = _started()
+    usage.add_sample(_rows(1, 0), 0)
+    usage.add_sample(_rows(1, 500), 15)
+    for status in (2, 5, 6, 5):
+        usage.set_status(status)
+    assert usage.litres == 2.0
+    usage.set_status(7)
+    assert usage.litres == 2.0
+    usage.set_status(5)
+    assert (usage.litres, usage.energy_kwh) == (0.0, 0.0)
+
+
+def test_a_long_gap_is_not_counted_as_heating() -> None:
+    usage = _started()
+    usage.add_sample(_rows(1, 0), 0)
+    usage.add_sample(_rows(1, 0), 600)
+    assert usage.energy_kwh == 0.0
+
+
+def test_restart_in_the_middle_of_a_wash_continues() -> None:
+    usage = WashUsage()
+    assert usage.litres is None
+    usage.restore(litres=5.0, energy_kwh=0.4)
+    usage.set_status(5)
+    usage.add_sample(_rows(0, 100), 0)
+    usage.add_sample(_rows(0, 350), 15)
+    assert (usage.litres, usage.energy_kwh) == (6.0, 0.4)
+
+
+@pytest.fixture
+def make(new_coordinator, monkeypatch):
+    timers: list = []
+
+    def later(hass, delay, action):
+        timers.append((delay, action))
+        return lambda: None
+
+    monkeypatch.setattr(coordinator_mod, "async_call_later", later)
+
+    def _make(answer, *, device_type=MieleAppliance.DISHWASHER, protocol=4, status=5):
+        client = SimpleNamespace(
+            route=FAB, host="192.0.2.1", request=AsyncMock(side_effect=answer)
+        )
+        coord = new_coordinator(
+            client, FAB, entry=fake_entry(),
+            ident={"device_type": device_type, "protocol_version": protocol},
+            state={"Status": status}, publish=True, register="dish",
+        )
+        return coord, timers
+
+    return _make
+
+
+@pytest.mark.asyncio
+async def test_reads_only_while_a_programme_runs(make) -> None:
+    coord, timers = make([(200, CONTEXT), (200, CONTEXT)])
+    coord._follow_wash()
+    coord._follow_wash()
+    assert [d for d, _ in timers] == [15]  # one timer, however often it is polled
+    await timers.pop()[1](None)
+    assert len(timers) == 1
+    coord._data.state["Status"] = 1
+    await timers.pop()[1](None)
+    assert timers == []
+    assert coord.client.request.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"status": 1},
+        {"status": 3},
+        {"protocol": 2},
+        {"device_type": MieleAppliance.WASHING_MACHINE},
+    ],
+)
+@pytest.mark.asyncio
+async def test_not_read_otherwise(make, kwargs) -> None:
+    coord, timers = make([], **kwargs)
+    coord._follow_wash()
+    assert timers == []
+
+
+@pytest.mark.asyncio
+async def test_not_read_when_the_dishwasher_reports_its_own_consumption(make) -> None:
+    coord, timers = make([])
+    coord._device_context_answered = True
+    coord._follow_wash()
+    assert timers == []
+
+
+@pytest.mark.asyncio
+async def test_gives_up_when_it_never_answers(make) -> None:
+    coord, timers = make([TimeoutError()] * 3)
+    coord._follow_wash()
+    delays = []
+    while timers:
+        delay, action = timers.pop()
+        delays.append(delay)
+        await action(None)
+    assert delays == [15, 60, 60]
+    assert not coord.wash_usage_supported
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_after_an_answer_is_retried(make) -> None:
+    coord, timers = make([(200, CONTEXT), TimeoutError(), (404, b""), (500, b""), (200, CONTEXT)])
+    coord._follow_wash()
+    for _ in range(5):
+        await timers.pop()[1](None)
+    assert len(timers) == 1
+    assert coord.wash_usage_supported
+
+
+@pytest.mark.asyncio
+async def test_sensors_appear_with_the_first_measurement(make) -> None:
+    coord, timers = make([(200, CONTEXT), (200, CONTEXT)])
+    created: set[str] = set()
+    assert not sensor_mod._new_late_entities(coord, created)
+    coord._follow_wash()
+    await timers.pop()[1](None)
+    await timers.pop()[1](None)
+    new = {e.entity_description.key: e for e in sensor_mod._new_late_entities(coord, created)}
+    assert set(new) == {"estimated_water_consumption", "estimated_energy_consumption"}
+    assert new["estimated_water_consumption"].native_value == 0.0
+    assert not sensor_mod._new_late_entities(coord, created)
+
+
+@pytest.mark.asyncio
+async def test_unload_during_a_read_plans_no_other_read(make) -> None:
+    coord, timers = make([])
+
+    async def answer(*args, **kwargs):
+        await coord.async_shutdown()
+        return 200, CONTEXT
+
+    coord.client.request = answer
+    coord._follow_wash()
+    await timers.pop()[1](None)
+    assert timers == []
+
+
+def test_refill_flags_are_open_contacts() -> None:
+    usage = _started()
+    usage.add_sample({3: 1, 4: 0, 14: 0, 17: 0}, 0)
+    assert (usage.salt_low, usage.rinse_aid_low) == (False, True)
+
+
+@pytest.mark.asyncio
+async def test_refill_sensors_appear_with_the_first_read(make) -> None:
+    coord, timers = make([(200, CONTEXT)])
+    created: set[str] = set()
+    assert not binary_mod._new_refill_entities(coord, created)
+    coord._follow_wash()
+    await timers.pop()[1](None)
+    new = {e.entity_description.key: e.is_on for e in binary_mod._new_refill_entities(coord, created)}
+    assert new == {"rinse_aid_low": False, "salt_low": False}
+    assert not binary_mod._new_refill_entities(coord, created)
+
+
+@pytest.mark.asyncio
+async def test_refill_sensor_keeps_its_value_over_a_restart(make, monkeypatch) -> None:
+    coord, _ = make([], status=1)
+    entity = binary_mod.MieleLanRefillBinarySensor(coord, "rinse_aid_low")
+
+    async def last():
+        return SimpleNamespace(state="on")
+
+    async def added(self):
+        return None
+
+    monkeypatch.setattr(entity, "async_get_last_state", last)
+    monkeypatch.setattr(binary_mod.MieleLanEntity, "async_added_to_hass", added, raising=False)
+    assert entity.is_on is None
+    await entity.async_added_to_hass()
+    assert entity.is_on is True

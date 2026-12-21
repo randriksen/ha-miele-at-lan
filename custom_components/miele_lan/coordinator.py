@@ -16,14 +16,16 @@ import asyncio
 import errno
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import update_coordinator
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 # Home Assistant's log-when-unavailable rule asks integrations to raise
@@ -64,8 +66,10 @@ from .const import (
     PROGRAM_LIST_LEAF,
     PROGRAM_OPTIONS_LEAF,
     PROGRAM_SELECTABLE_STATUSES,
+    SERVICE_CONTEXT_LEAF,
     STATUS_IN_USE,
     STATUS_OFF,
+    STATUS_ON,
     STATUS_PAUSE,
     STATUS_PROGRAM_ENDED,
     STATUS_PROGRAMMED,
@@ -88,6 +92,7 @@ from .polling import POLL_FALLBACK_INTERVAL, PUSH_STALE_AFTER, decide_poll_inter
 from .push_listener import PushEvent
 from .state_debug_log import render_state_for_log
 from .transport import NetworkConnectionError, NetworkTimeoutError
+from .wash_usage import WashUsage, parse_service_attributes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -110,6 +115,9 @@ IDENT_SETUP_RETRY_ATTEMPTS = 3  # bounded retries given to /Ident before platfor
                                 # setup forwards entities — see async_ensure_ident_ready.
 IDENT_SETUP_RETRY_DELAY = 1.0  # seconds between those retries.
 POLL_FAILURE_TOLERANCE = 2  # consecutive failed polls tolerated before UpdateFailed
+WASH_USAGE_INTERVAL = 15  # seconds between 2/196 reads while a dishwasher runs. A
+                         # fill takes about half a minute, and two fills between
+                         # two reads would be counted as one.
 LEAF_MAX_MISSES = 3  # failed reads of an optional DOP2 leaf before giving up
 # Reads after an ack 2 or 5 (seen for a few seconds after an option was
 # toggled, #125) before the dishwasher options wait for the next trigger.
@@ -253,6 +261,8 @@ class MieleLanData:
     # every option bit it has shown as chosen or selectable in this run.
     dishwasher_options: int | None = None
     dishwasher_options_seen: int = 0
+    # Water and heating of the programme, summed up from DOP2 2/196.
+    wash_usage: WashUsage = field(default_factory=WashUsage)
 
 
 class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
@@ -312,6 +322,8 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         self._dishwasher_options_retry = False
         self._notifications_last_try: float = float("-inf")
         self._notifications_leaf = LeafState()
+        self._wash_usage_leaf = LeafState()
+        self._wash_usage_unsub: Callable[[], None] | None = None
         self._hood_filters_last_fetch: float = float("-inf")
         self._hood_filters_unsupported: bool = False
         self._last_push_at: float | None = None
@@ -631,6 +643,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
                 await self._maybe_refresh_notifications()
                 await self._maybe_refresh_hood_filters()
                 await self._maybe_refresh_dishwasher_options()
+                self._follow_wash()
         except Exception as err:  # noqa: BLE001
             self._consecutive_poll_failures += 1
             # Never-succeeded appliances raise immediately so first refresh
@@ -1285,6 +1298,90 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             self._data.dishwasher_options = None
         _LOGGER.debug("[%s] Dop1 0x8907 read (%s): %s", self.fab, trigger, outcome)
 
+    @property
+    def wash_usage_supported(self) -> bool:
+        """Whether water and energy have to be worked out from DOP2 2/196.
+
+        A dishwasher that answers 2/1585 reports its own consumption there,
+        and one on the old protocol does so in its ExtendedState.
+        """
+        return (
+            self.device_type in DISHWASHER_FAMILY
+            and self.protocol_version != 2
+            and not self._device_context_answered
+            and not self._wash_usage_leaf.stopped
+        )
+
+    @callback
+    def _follow_wash(self) -> None:
+        """Start reading 2/196 when a programme runs. Each read plans the next."""
+        if not self.wash_usage_supported:
+            return
+        status = usable_status(self._data.state)
+        self._data.wash_usage.set_status(status)
+        if status == STATUS_IN_USE and self._wash_usage_unsub is None:
+            self._wash_usage_unsub = async_call_later(
+                self.hass, WASH_USAGE_INTERVAL, self._sample_wash_usage
+            )
+
+    async def async_shutdown(self) -> None:
+        """Stop the 2/196 reads together with the poll."""
+        await super().async_shutdown()
+        if self._wash_usage_unsub is not None:
+            self._wash_usage_unsub()
+            self._wash_usage_unsub = None
+
+    async def _sample_wash_usage(self, _now: Any = None) -> None:
+        """Read 2/196 once and plan the next read while the programme lasts.
+
+        2/196 has only been seen on dishwashers that are switched on, and a
+        DOP2 timeout stalls an EK037's whole HTTP server, so nothing is read
+        unless /State shows a programme, and an appliance that never answers
+        is given up after LEAF_MAX_MISSES.
+        """
+        self._wash_usage_unsub = None
+        # A paused EK037 dishwasher reports Status 2 instead of 6.
+        if not self.wash_usage_supported or usable_status(self._data.state) not in (
+            STATUS_ON, STATUS_IN_USE, STATUS_PAUSE,
+        ):
+            return
+        try:
+            st, body = await self.client.request(
+                "GET",
+                f"/Devices/{self.fab}/DOP2/2/{SERVICE_CONTEXT_LEAF}?idx1=0&idx2=0",
+                allowed_status=(200, 403, 404, 500),
+            )
+        except Exception as err:  # noqa: BLE001
+            st, body = 0, b""
+            _LOGGER.debug("[%s] DOP2 2/196 read failed: %s", self.fab, err)
+        outcome = classify_read((st, body))
+        rows = parse_service_attributes(body) if outcome is ReadOutcome.OK else None
+        delay = WASH_USAGE_INTERVAL
+        if rows is not None:
+            self._wash_usage_leaf.answered = True
+            self._data.wash_usage.add_sample(rows, time.monotonic())
+            self.async_update_listeners()
+        else:
+            # A failed read can be the appliance recovering from a timeout.
+            delay = WASH_USAGE_INTERVAL * 4
+            if outcome is ReadOutcome.UNSUPPORTED and not self._wash_usage_leaf.answered:
+                self._wash_usage_leaf.unsupported()
+            else:
+                self._wash_usage_leaf.miss()
+            _LOGGER.debug(
+                "[%s] DOP2 2/196 gave no machine data (HTTP %d, %d bytes)",
+                self.fab, st, len(body),
+            )
+        # An unload can come while the read is waiting for its answer.
+        if (
+            not self._wash_usage_leaf.stopped
+            and self._wash_usage_unsub is None
+            and not self._shutdown_requested
+        ):
+            self._wash_usage_unsub = async_call_later(
+                self.hass, delay, self._sample_wash_usage
+            )
+
     async def _fetch_wlan(self) -> dict[str, Any]:
         """Read `/WLAN/` once. The device exposes its current
         WiFi config + RSSI/signal-strength here (no auth needed beyond the
@@ -1368,6 +1465,8 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             # and everything only it reads (2/1585 door, device context, WLAN).
             self.data = self._data
             self.last_update_success = True
+            if self._poll_ever_succeeded:
+                self._follow_wash()
             self.async_update_listeners()
 
     def _push_cm7_phase(self, old_phase: Any) -> None:

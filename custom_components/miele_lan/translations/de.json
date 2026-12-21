@@ -1716,6 +1716,12 @@
       "water_consumption": {
         "name": "Wasserverbrauch"
       },
+      "estimated_water_consumption": {
+        "name": "Geschätzter Wasserverbrauch"
+      },
+      "estimated_energy_consumption": {
+        "name": "Geschätzter Energieverbrauch"
+      },
       "plate_1_step": {
         "name": "Kochzone 1 Leistung",
         "state": {
@@ -3396,6 +3402,12 @@
     "binary_sensor": {
       "door_open": {
         "name": "Tür"
+      },
+      "rinse_aid_low": {
+        "name": "Klarspüler niedrig"
+      },
+      "salt_low": {
+        "name": "Salz niedrig"
       },
       "failure": {
         "name": "Fehler"

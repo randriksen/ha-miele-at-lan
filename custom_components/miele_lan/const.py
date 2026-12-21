@@ -196,6 +196,8 @@ DRYCARE_40_SLOT = 10
 
 # DOP2 GLOBAL_NTFCTN_Show leaf — what the appliance is telling the user (#15).
 NOTIFICATIONS_LEAF = 131
+# DOP2 GLOBAL_CS_DeviceContext — live machine data of a dishwasher (#15).
+SERVICE_CONTEXT_LEAF = 196
 # Info ids of a dishwasher, as the Miele app's dishwasher module maps them to
 # texts. The id space is per appliance family: an oven uses the same numbers
 # for other things.

@@ -1716,6 +1716,12 @@
       "water_consumption": {
         "name": "Water consumption"
       },
+      "estimated_water_consumption": {
+        "name": "Estimated water consumption"
+      },
+      "estimated_energy_consumption": {
+        "name": "Estimated energy consumption"
+      },
       "plate_1_step": {
         "name": "Cooking zone 1 power",
         "state": {
@@ -3396,6 +3402,12 @@
     "binary_sensor": {
       "door_open": {
         "name": "Door"
+      },
+      "rinse_aid_low": {
+        "name": "Rinse aid low"
+      },
+      "salt_low": {
+        "name": "Salt low"
       },
       "failure": {
         "name": "Failure"

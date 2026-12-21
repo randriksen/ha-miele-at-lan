@@ -1420,6 +1420,28 @@ LAST_PROGRAMME_TOTALS = ("last_energy", "last_water")
 FORECASTS = ("energy_forecast", "water_forecast")
 
 
+# Worked out from the live machine data in 2/196 on dishwashers that do not
+# report their consumption (see wash_usage.py).
+WASH_USAGE_SENSORS: tuple[SensorEntityDescription, ...] = (
+    SensorEntityDescription(
+        key="estimated_water_consumption",
+        translation_key="estimated_water_consumption",
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        device_class=SensorDeviceClass.WATER,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+    ),
+    SensorEntityDescription(
+        key="estimated_energy_consumption",
+        translation_key="estimated_energy_consumption",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=1,
+    ),
+)
+
+
 # WLAN connection info — surfaced from the device's `/WLAN/` endpoint.
 WLAN_SENSORS: tuple[MieleLanWlanSensorDef, ...] = (
     MieleLanWlanSensorDef(
@@ -1566,6 +1588,7 @@ async def async_setup_entry(
         created: set[str] = set()
         entities.extend(_registered_device_context(hass, coord, created))
         entities.extend(_registered_dishwasher_consumption(hass, coord, created))
+        entities.extend(_registered_wash_usage(hass, coord, created))
         entities.extend(_new_late_entities(coord, created))
         entry.async_on_unload(
             coord.async_add_listener(_late_entity_adder(coord, created, async_add_entities))
@@ -1698,7 +1721,32 @@ def _new_late_entities(coord: MieleLanCoordinator, created: set[str]) -> list[Se
         created.add("notification")
         entities.append(MieleLanNotificationSensor(coord))
     entities.extend(_dishwasher_consumption_entities(coord, created))
+    if coord.wash_usage_supported and coord.data.wash_usage.pulses is not None:
+        entities.extend(_wash_usage_entities(coord, created))
     return entities
+
+
+def _wash_usage_entities(
+    coord: MieleLanCoordinator, created: set[str]
+) -> list[SensorEntity]:
+    entities: list[SensorEntity] = []
+    for description in WASH_USAGE_SENSORS:
+        if description.key not in created:
+            created.add(description.key)
+            entities.append(MieleLanWashUsageSensor(coord, description))
+    return entities
+
+
+def _registered_wash_usage(
+    hass: HomeAssistant, coord: MieleLanCoordinator, created: set[str]
+) -> list[SensorEntity]:
+    """The estimates the registry already knows, so they keep their value
+    while the dishwasher is off."""
+    if not coord.wash_usage_supported or not any(
+        registered(hass, coord, "sensor", d.key) for d in WASH_USAGE_SENSORS
+    ):
+        return []
+    return _wash_usage_entities(coord, created)
 
 
 def _dishwasher_consumption_entities(
@@ -1773,6 +1821,37 @@ class MieleLanConsumptionSensor(MieleLanSensor, RestoreSensor):
         if value is not None:
             self._last_value = value
         return self._last_value
+
+
+class MieleLanWashUsageSensor(MieleLanEntity, RestoreSensor):
+    """Estimated water or energy of the current or last programme.
+
+    The coordinator adds it up, so the total has to be handed back to it
+    after a restart.
+    """
+
+    def __init__(
+        self, coordinator: MieleLanCoordinator, description: SensorEntityDescription
+    ) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+        self._is_water = description.key == "estimated_water_consumption"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_sensor_data()
+        if last is None or not isinstance(last.native_value, (int, float)):
+            return
+        usage = self.coordinator.data.wash_usage
+        if self._is_water:
+            usage.restore(litres=last.native_value)
+        else:
+            usage.restore(energy_kwh=last.native_value)
+
+    @property
+    def native_value(self) -> float | None:
+        usage = self.coordinator.data.wash_usage
+        return usage.litres if self._is_water else usage.energy_kwh
 
 
 class MieleLanHoodFilterSensor(MieleLanSensor, RestoreSensor):

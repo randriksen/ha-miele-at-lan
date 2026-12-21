@@ -10,9 +10,10 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import MieleLanConfigEntry
 from .const import (
@@ -46,6 +47,10 @@ DISHWASHER_OPTION_KEYS: tuple[str, ...] = (
     "option_pre_wash",
     "option_additional_drying",
 )
+
+
+# Refill flags of the live machine data in 2/196 (see wash_usage.py).
+REFILL_KEYS: tuple[str, ...] = ("rinse_aid_low", "salt_low")
 
 
 def _door_open(data: MieleLanData) -> bool:
@@ -316,6 +321,7 @@ async def async_setup_entry(
         created: set[str] = set()
         entities.extend(_new_device_context_entities(coord, created))
         entities.extend(_new_dishwasher_option_entities(coord, created, hass))
+        entities.extend(_new_refill_entities(coord, created, hass))
         entry.async_on_unload(
             coord.async_add_listener(_late_entity_adder(coord, created, async_add_entities))
         )
@@ -332,6 +338,7 @@ def _late_entity_adder(
         new = [
             *_new_device_context_entities(coord, created),
             *_new_dishwasher_option_entities(coord, created),
+            *_new_refill_entities(coord, created),
         ]
         if new:
             async_add_entities(new)
@@ -382,6 +389,25 @@ def _new_dishwasher_option_entities(
             continue
         created.add(key)
         entities.append(MieleLanDishwasherOptionBinarySensor(coord, bit))
+    return entities
+
+
+def _new_refill_entities(
+    coord: MieleLanCoordinator, created: set[str], hass: HomeAssistant | None = None
+) -> list[BinarySensorEntity]:
+    """Refill sensors with a flag now, or with `hass` known from an earlier run."""
+    if not coord.wash_usage_supported or not coord.data:
+        return []
+    entities: list[BinarySensorEntity] = []
+    for key in REFILL_KEYS:
+        if key in created:
+            continue
+        if getattr(coord.data.wash_usage, key) is None and not (
+            hass is not None and registered(hass, coord, "binary_sensor", key)
+        ):
+            continue
+        created.add(key)
+        entities.append(MieleLanRefillBinarySensor(coord, key))
     return entities
 
 
@@ -444,3 +470,29 @@ class MieleLanDishwasherOptionBinarySensor(MieleLanEntity, BinarySensorEntity):
         if selected is None:
             return None
         return bool(selected >> self._bit & 1)
+
+
+class MieleLanRefillBinarySensor(MieleLanEntity, BinarySensorEntity, RestoreEntity):
+    """Whether a dishwasher wants salt or rinse aid.
+
+    The flags are only read during a programme, so the last one is kept while
+    the dishwasher is off and across a restart.
+    """
+
+    def __init__(self, coordinator: MieleLanCoordinator, key: str) -> None:
+        super().__init__(coordinator, key)
+        self.entity_description = BinarySensorEntityDescription(
+            key=key, translation_key=key, device_class=BinarySensorDeviceClass.PROBLEM
+        )
+        self._restored: bool | None = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            self._restored = last.state == STATE_ON
+
+    @property
+    def is_on(self) -> bool | None:
+        value = getattr(self.coordinator.data.wash_usage, self.entity_description.key)
+        return self._restored if value is None else value
