@@ -1722,6 +1722,12 @@
       "estimated_energy_consumption": {
         "name": "Geschätzter Energieverbrauch"
       },
+      "water_temperature": {
+        "name": "Wassertemperatur"
+      },
+      "pump_speed": {
+        "name": "Pumpendrehzahl"
+      },
       "plate_1_step": {
         "name": "Kochzone 1 Leistung",
         "state": {
@@ -3408,6 +3414,24 @@
       },
       "salt_low": {
         "name": "Salz niedrig"
+      },
+      "powerdisk_inserted": {
+        "name": "PowerDisk eingesetzt"
+      },
+      "door_contact": {
+        "name": "Türkontakt"
+      },
+      "heating": {
+        "name": "Heizen"
+      },
+      "draining": {
+        "name": "Abpumpen"
+      },
+      "drying_fan": {
+        "name": "Trocknungsgebläse"
+      },
+      "powerdisk_dosing": {
+        "name": "PowerDisk-Dosierung"
       },
       "failure": {
         "name": "Fehler"

@@ -12,7 +12,7 @@ data (#15). Two of its rows are enough for an estimate:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import struct
 
 from .const import (
@@ -34,8 +34,15 @@ HEATER_POWER_KW = 1.85
 # aid while RinseAid was 0. SaltContact works the same way by its name only.
 ROW_SALT_CONTACT = 3
 ROW_RINSE_AID = 4
+ROW_DOOR_CLOSED = 5
+ROW_DRAIN_PUMP = 12
+ROW_BLOWER = 13
 ROW_HEATER = 14
+ROW_WATER_TEMPERATURE = 15  # 0.1 °C
 ROW_FLOW_METER = 17
+ROW_PUMP_SPEED = 22  # rpm
+ROW_POWERDISK = 29
+ROW_POWERDISK_DOSING = 41
 
 # Longer than this between two samples and the heater may have been switched
 # in between, so the time is not counted as heating.
@@ -73,6 +80,17 @@ def parse_service_attributes(payload: bytes) -> dict[int, int] | None:
     return rows
 
 
+def refill_wanted(rows: dict[int, int], row: int) -> bool | None:
+    return None if row not in rows else not rows[row]
+
+
+def powerdisk_inserted(rows: dict[int, int]) -> bool | None:
+    """The cartridge contact also opens while the disk turns to dose (#15)."""
+    if ROW_POWERDISK not in rows:
+        return None
+    return bool(rows[ROW_POWERDISK] or rows.get(ROW_POWERDISK_DOSING))
+
+
 @dataclass
 class WashUsage:
     """Running totals of the current or last programme.
@@ -83,8 +101,8 @@ class WashUsage:
 
     pulses: int | None = None
     heater_seconds: float | None = None
-    salt_low: bool | None = None
-    rinse_aid_low: bool | None = None
+    # The last read while the dishwasher is on, empty once it is off.
+    rows: dict[int, int] = field(default_factory=dict)
     _running: bool | None = None
     _counter: int | None = None
     _heater_on: bool = False
@@ -123,19 +141,22 @@ class WashUsage:
             self._running = False
             self._heater_on = False
             self._sampled_at = None
+            if status == STATUS_OFF:
+                self.rows = {}
 
     def add_sample(self, rows: dict[int, int], now: float) -> None:
         """Add what happened since the previous sample."""
-        if ROW_SALT_CONTACT in rows:
-            self.salt_low = not rows[ROW_SALT_CONTACT]
-        if ROW_RINSE_AID in rows:
-            self.rinse_aid_low = not rows[ROW_RINSE_AID]
+        self.rows = rows
         counter = rows[ROW_FLOW_METER]
-        if self._counter is not None:
+        previous, self._counter = self._counter, counter
+        if self._running is False:
+            # Switched on without a programme: only the counter's starting
+            # point matters.
+            return
+        if previous is not None:
             # A lower count is a new fill that started from zero.
-            new = counter - self._counter if counter >= self._counter else counter
+            new = counter - previous if counter >= previous else counter
             self.pulses = (self.pulses or 0) + new
-        self._counter = counter
         if self._sampled_at is not None and self._heater_on:
             gap = now - self._sampled_at
             if gap <= MAX_SAMPLE_GAP:

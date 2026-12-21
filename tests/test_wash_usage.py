@@ -116,7 +116,7 @@ def make(new_coordinator, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_reads_only_while_a_programme_runs(make) -> None:
+async def test_reads_only_while_switched_on(make) -> None:
     coord, timers = make([(200, CONTEXT), (200, CONTEXT)])
     coord._follow_wash()
     coord._follow_wash()
@@ -133,7 +133,6 @@ async def test_reads_only_while_a_programme_runs(make) -> None:
     "kwargs",
     [
         {"status": 1},
-        {"status": 3},
         {"protocol": 2},
         {"device_type": MieleAppliance.WASHING_MACHINE},
     ],
@@ -168,7 +167,7 @@ async def test_gives_up_when_it_never_answers(make) -> None:
 
 @pytest.mark.asyncio
 async def test_a_failed_read_after_an_answer_is_retried(make) -> None:
-    coord, timers = make([(200, CONTEXT), TimeoutError(), (404, b""), (500, b""), (200, CONTEXT)])
+    coord, timers = make([(200, CONTEXT), TimeoutError(), (404, b""), (500, b"{}"), (200, CONTEXT)])
     coord._follow_wash()
     for _ in range(5):
         await timers.pop()[1](None)
@@ -185,7 +184,12 @@ async def test_sensors_appear_with_the_first_measurement(make) -> None:
     await timers.pop()[1](None)
     await timers.pop()[1](None)
     new = {e.entity_description.key: e for e in sensor_mod._new_late_entities(coord, created)}
-    assert set(new) == {"estimated_water_consumption", "estimated_energy_consumption"}
+    assert set(new) == {
+        "estimated_water_consumption", "estimated_energy_consumption",
+        "water_temperature", "pump_speed",
+    }
+    assert new["water_temperature"].native_value == 22.0
+    assert new["pump_speed"].native_value == 0
     assert new["estimated_water_consumption"].native_value == 0.0
     assert not sensor_mod._new_late_entities(coord, created)
 
@@ -204,28 +208,43 @@ async def test_unload_during_a_read_plans_no_other_read(make) -> None:
     assert timers == []
 
 
-def test_refill_flags_are_open_contacts() -> None:
-    usage = _started()
-    usage.add_sample({3: 1, 4: 0, 14: 0, 17: 0}, 0)
-    assert (usage.salt_low, usage.rinse_aid_low) == (False, True)
-
-
 @pytest.mark.asyncio
-async def test_refill_sensors_appear_with_the_first_read(make) -> None:
+async def test_machine_binary_sensors(make) -> None:
     coord, timers = make([(200, CONTEXT)])
     created: set[str] = set()
-    assert not binary_mod._new_refill_entities(coord, created)
+    assert not binary_mod._new_machine_entities(coord, created)
     coord._follow_wash()
     await timers.pop()[1](None)
-    new = {e.entity_description.key: e.is_on for e in binary_mod._new_refill_entities(coord, created)}
-    assert new == {"rinse_aid_low": False, "salt_low": False}
-    assert not binary_mod._new_refill_entities(coord, created)
+    new = {e.entity_description.key: e for e in binary_mod._new_machine_entities(coord, created)}
+    assert not binary_mod._new_machine_entities(coord, created)
+    # The capture: switched on, door open, PowerDisk in, nothing to refill.
+    assert {k: e.is_on for k, e in new.items()} == {
+        "rinse_aid_low": False,
+        "salt_low": False,
+        "powerdisk_inserted": True,
+        "door_contact": True,
+        "heating": False,
+        "draining": False,
+        "drying_fan": False,
+        "powerdisk_dosing": False,
+    }
+    usage = coord.data.wash_usage
+    # A G7365 that asked for rinse aid, dosing.
+    usage.rows = {3: 1, 4: 0, 5: 1, 12: 1, 13: 1, 14: 1, 29: 0, 41: 1}
+    on = {k for k, e in new.items() if e.is_on}
+    assert on == {
+        "rinse_aid_low", "powerdisk_inserted", "heating", "draining", "drying_fan",
+        "powerdisk_dosing",
+    }
+    usage.set_status(1)
+    assert {k for k, e in new.items() if e.is_on} == {"rinse_aid_low", "powerdisk_inserted"}
+    usage.rows = {29: 0, 41: 0}
+    assert new["powerdisk_inserted"].is_on is False
 
 
 @pytest.mark.asyncio
-async def test_refill_sensor_keeps_its_value_over_a_restart(make, monkeypatch) -> None:
+async def test_kept_values_survive_a_restart(make, monkeypatch) -> None:
     coord, _ = make([], status=1)
-    entity = binary_mod.MieleLanRefillBinarySensor(coord, "rinse_aid_low")
 
     async def last():
         return SimpleNamespace(state="on")
@@ -233,8 +252,56 @@ async def test_refill_sensor_keeps_its_value_over_a_restart(make, monkeypatch) -
     async def added(self):
         return None
 
-    monkeypatch.setattr(entity, "async_get_last_state", last)
     monkeypatch.setattr(binary_mod.MieleLanEntity, "async_added_to_hass", added, raising=False)
-    assert entity.is_on is None
-    await entity.async_added_to_hass()
-    assert entity.is_on is True
+    seen = {}
+    for d in binary_mod.MACHINE_BINARY_SENSORS:
+        entity = binary_mod.MieleLanMachineBinarySensor(coord, d)
+        monkeypatch.setattr(entity, "async_get_last_state", last)
+        await entity.async_added_to_hass()
+        seen[d.key] = entity.is_on
+    assert seen["rinse_aid_low"] is True
+    assert seen["heating"] is False
+
+
+def test_switched_on_without_a_programme_adds_nothing() -> None:
+    usage = WashUsage()
+    usage.set_status(2)
+    usage.set_status(7)
+    usage.add_sample(_rows(1, 769), 0)
+    usage.add_sample(_rows(1, 900), 15)
+    assert (usage.litres, usage.energy_kwh) == (None, None)
+    usage.set_status(5)
+    usage.add_sample(_rows(0, 250), 30)
+    assert usage.litres == 1.0
+
+
+def test_live_values_go_away_when_switched_off() -> None:
+    usage = _started()
+    usage.add_sample({**_rows(0, 0), 15: 551}, 0)
+    usage.set_status(7)
+    assert usage.rows[15] == 551
+    usage.set_status(1)
+    assert usage.rows == {}
+
+
+@pytest.mark.asyncio
+async def test_a_sleeping_module_is_no_miss(make) -> None:
+    coord, timers = make([(500, b"")] * 4)
+    coord._follow_wash()
+    for _ in range(4):
+        await timers.pop()[1](None)
+    assert coord.wash_usage_supported
+
+
+@pytest.mark.asyncio
+async def test_unload_during_a_read_plans_no_other_read(make) -> None:
+    coord, timers = make([])
+
+    async def answer(*args, **kwargs):
+        await coord.async_shutdown()
+        return 200, CONTEXT
+
+    coord.client.request = answer
+    coord._follow_wash()
+    await timers.pop()[1](None)
+    assert timers == []

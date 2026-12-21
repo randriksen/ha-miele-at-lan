@@ -78,6 +78,7 @@ from .const import (
 from .coordinator import MieleLanCoordinator, MieleLanData, appliance_type, model_name
 from .entity import MieleLanEntity, ReadLog, async_setup_appliance_entities, registered
 from .program_names import is_cm7, program_id_table, program_phase_table
+from .wash_usage import ROW_PUMP_SPEED, ROW_WATER_TEMPERATURE
 
 
 # Per-device-type ProgramID and ProgramPhase tables.  Keyed by MieleAppliance.
@@ -1442,6 +1443,34 @@ WASH_USAGE_SENSORS: tuple[SensorEntityDescription, ...] = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class MieleLanMachineSensorDescription(SensorEntityDescription):
+    row: int
+    scale: float = 1
+
+
+# Live readings from the same table, unknown while the dishwasher is off.
+MACHINE_SENSORS: tuple[MieleLanMachineSensorDescription, ...] = (
+    MieleLanMachineSensorDescription(
+        key="water_temperature",
+        translation_key="water_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        row=ROW_WATER_TEMPERATURE,
+        scale=0.1,
+    ),
+    MieleLanMachineSensorDescription(
+        key="pump_speed",
+        translation_key="pump_speed",
+        native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        row=ROW_PUMP_SPEED,
+    ),
+)
+
+
 # WLAN connection info — surfaced from the device's `/WLAN/` endpoint.
 WLAN_SENSORS: tuple[MieleLanWlanSensorDef, ...] = (
     MieleLanWlanSensorDef(
@@ -1721,7 +1750,7 @@ def _new_late_entities(coord: MieleLanCoordinator, created: set[str]) -> list[Se
         created.add("notification")
         entities.append(MieleLanNotificationSensor(coord))
     entities.extend(_dishwasher_consumption_entities(coord, created))
-    if coord.wash_usage_supported and coord.data.wash_usage.pulses is not None:
+    if coord.wash_usage_supported and coord.data.wash_usage.rows:
         entities.extend(_wash_usage_entities(coord, created))
     return entities
 
@@ -1734,6 +1763,10 @@ def _wash_usage_entities(
         if description.key not in created:
             created.add(description.key)
             entities.append(MieleLanWashUsageSensor(coord, description))
+    for d in MACHINE_SENSORS:
+        if d.key not in created:
+            created.add(d.key)
+            entities.append(MieleLanMachineSensor(coord, d))
     return entities
 
 
@@ -1852,6 +1885,23 @@ class MieleLanWashUsageSensor(MieleLanEntity, RestoreSensor):
     def native_value(self) -> float | None:
         usage = self.coordinator.data.wash_usage
         return usage.litres if self._is_water else usage.energy_kwh
+
+
+class MieleLanMachineSensor(MieleLanEntity, SensorEntity):
+    """A reading of the live machine data in 2/196."""
+
+    entity_description: MieleLanMachineSensorDescription
+
+    def __init__(
+        self, coordinator: MieleLanCoordinator, description: MieleLanMachineSensorDescription
+    ) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> float | None:
+        value = self.coordinator.data.wash_usage.rows.get(self.entity_description.row)
+        return None if value is None else round(value * self.entity_description.scale, 1)
 
 
 class MieleLanHoodFilterSensor(MieleLanSensor, RestoreSensor):

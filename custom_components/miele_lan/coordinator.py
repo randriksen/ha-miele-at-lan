@@ -124,6 +124,9 @@ LEAF_MAX_MISSES = 3  # failed reads of an optional DOP2 leaf before giving up
 DISHWASHER_OPTIONS_RETRIES = 2
 _DISHWASHER_CHOOSING_STATUSES = (STATUS_PROGRAMMED, STATUS_WAITING_TO_START)
 _DISHWASHER_RUN_STATUSES = (STATUS_IN_USE, STATUS_PAUSE, STATUS_PROGRAM_ENDED)
+_WASH_USAGE_STATUSES = (
+    STATUS_ON, *_DISHWASHER_CHOOSING_STATUSES, *_DISHWASHER_RUN_STATUSES,
+)
 # After a programme or option write a TWH780WP still served the old
 # ProgramID on an immediate /State read; two seconds later it had the new one.
 WRITE_SETTLE_SECONDS = 2
@@ -1314,12 +1317,12 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
 
     @callback
     def _follow_wash(self) -> None:
-        """Start reading 2/196 when a programme runs. Each read plans the next."""
+        """Start reading 2/196 once it is switched on. Each read plans the next."""
         if not self.wash_usage_supported:
             return
         status = usable_status(self._data.state)
         self._data.wash_usage.set_status(status)
-        if status == STATUS_IN_USE and self._wash_usage_unsub is None:
+        if status in _WASH_USAGE_STATUSES and self._wash_usage_unsub is None:
             self._wash_usage_unsub = async_call_later(
                 self.hass, WASH_USAGE_INTERVAL, self._sample_wash_usage
             )
@@ -1332,17 +1335,16 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             self._wash_usage_unsub = None
 
     async def _sample_wash_usage(self, _now: Any = None) -> None:
-        """Read 2/196 once and plan the next read while the programme lasts.
+        """Read 2/196 once and plan the next read while the dishwasher is on.
 
-        2/196 has only been seen on dishwashers that are switched on, and a
-        DOP2 timeout stalls an EK037's whole HTTP server, so nothing is read
-        unless /State shows a programme, and an appliance that never answers
-        is given up after LEAF_MAX_MISSES.
+        A DOP2 timeout stalls an EK037's whole HTTP server, so nothing is
+        read while /State shows it switched off, and an appliance that never
+        answers is given up after LEAF_MAX_MISSES.
         """
         self._wash_usage_unsub = None
-        # A paused EK037 dishwasher reports Status 2 instead of 6.
-        if not self.wash_usage_supported or usable_status(self._data.state) not in (
-            STATUS_ON, STATUS_IN_USE, STATUS_PAUSE,
+        if (
+            not self.wash_usage_supported
+            or usable_status(self._data.state) not in _WASH_USAGE_STATUSES
         ):
             return
         try:
@@ -1366,7 +1368,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             delay = WASH_USAGE_INTERVAL * 4
             if outcome is ReadOutcome.UNSUPPORTED and not self._wash_usage_leaf.answered:
                 self._wash_usage_leaf.unsupported()
-            else:
+            elif outcome is not ReadOutcome.EMPTY_500:  # that one is asleep
                 self._wash_usage_leaf.miss()
             _LOGGER.debug(
                 "[%s] DOP2 2/196 gave no machine data (HTTP %d, %d bytes)",

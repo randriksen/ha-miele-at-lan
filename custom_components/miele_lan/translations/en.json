@@ -1722,6 +1722,12 @@
       "estimated_energy_consumption": {
         "name": "Estimated energy consumption"
       },
+      "water_temperature": {
+        "name": "Water temperature"
+      },
+      "pump_speed": {
+        "name": "Pump speed"
+      },
       "plate_1_step": {
         "name": "Cooking zone 1 power",
         "state": {
@@ -3408,6 +3414,24 @@
       },
       "salt_low": {
         "name": "Salt low"
+      },
+      "powerdisk_inserted": {
+        "name": "PowerDisk inserted"
+      },
+      "door_contact": {
+        "name": "Door contact"
+      },
+      "heating": {
+        "name": "Heating"
+      },
+      "draining": {
+        "name": "Draining"
+      },
+      "drying_fan": {
+        "name": "Drying fan"
+      },
+      "powerdisk_dosing": {
+        "name": "PowerDisk dosing"
       },
       "failure": {
         "name": "Failure"
