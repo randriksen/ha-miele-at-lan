@@ -51,6 +51,7 @@ def make_coordinator(new_coordinator):
 @pytest.mark.parametrize("model,device_type,expected", [
     ("KMDA7634", MieleAppliance.HOB_INDUCTION, True),
     ("KMDA7876", MieleAppliance.HOB_INDUCTION, True),
+    ("KMDA7676", MieleAppliance.HOB_INDUCTION, True),
     ("kmda 7876", MieleAppliance.HOB_INDUCT_EXTR, True),
     ("KM8684", MieleAppliance.HOB_INDUCTION, False),
     ("KMDA9999", MieleAppliance.HOB_INDUCT_EXTR, False),
@@ -74,7 +75,7 @@ async def test_real_entity_selection(make_coordinator, model, device_type, expec
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model", ["KMDA7634", "KMDA7876"])
+@pytest.mark.parametrize("model", ["KMDA7634", "KMDA7676", "KMDA7876"])
 async def test_the_extractor_gets_no_fan_entity(make_coordinator, model):
     hass, coord = make_coordinator(model)
     entities = []
@@ -127,3 +128,16 @@ async def test_hood_keeps_existing_controllable_fan(make_coordinator):
     assert isinstance(entities[0], fan.MieleLanFan)
     assert entities[0].preset_mode == "2"
     assert entities[0].supported_features != 0
+
+
+# KMDA7676 / EK039W 02.80, an all-digit blob: level 2 while cooking, then 1
+# as the extractor ran on after the hob was switched off.
+KMDA7676_LEVEL_2 = "050000000100000800000000000000000007080000000000000000000000000000000000000000000000000000000000000000000000000000000000000002050000"
+KMDA7676_LEVEL_1 = "0D0000000100000800080000080000080066080000000000000000000000000000000000000000000000000000000000000000000000000000000000000001050000"
+
+
+def test_kmda7676_payloads():
+    from custom_components.miele_lan.extended_state import parse_kmda7876_extractor_speed
+
+    assert parse_kmda7876_extractor_speed(KMDA7676_LEVEL_2) == "2"
+    assert parse_kmda7876_extractor_speed(KMDA7676_LEVEL_1) == "1"

@@ -210,7 +210,7 @@ def hob_zone_count(state: dict) -> int:
     return len(ext.zones) if ext else 6
 
 
-# Observed on KMDA7634 and KMDA7876 / EK039W firmware 02.80. Keep the exact layout
+# Observed on KMDA7634, KMDA7676 and KMDA7876 / EK039W firmware 02.80. Keep the exact layout
 # restriction until other payload versions have been captured and verified.
 KMDA7876_EXTENDED_STATE_LENGTH = 66
 KMDA7876_EXTRACTOR_SPEED_OFFSET = 62

@@ -382,11 +382,12 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
     def hob_extractor_speed_supported(self) -> bool:
         """Whether this model has a verified extractor ExtendedState layout.
 
-        Both models can identify as ordinary induction hobs. Their EK039W
+        These models can identify as ordinary induction hobs. Their EK039W
         modules report the extractor in byte 62 of the 66-byte layout.
         """
         return self.device_type in HOB_FAMILY and model_name(self._data.ident) in (
             "KMDA7634",
+            "KMDA7676",
             "KMDA7876",
         )
 
