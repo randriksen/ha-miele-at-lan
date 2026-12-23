@@ -168,3 +168,26 @@ async def test_only_dishwashers_use_it(make_coordinator, memory) -> None:
 
 def test_the_store_key_is_the_integrations() -> None:
     assert leaf_memory_mod.STORAGE_KEY == "miele_lan.leaf_memory"
+
+
+@pytest.mark.asyncio
+async def test_a_water_temperature_sensor_from_an_earlier_run_counts_as_answered(
+    make_coordinator, memory
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    coord = make_coordinator([])
+    er.async_get(coord.hass).async_get_or_create(
+        "sensor", "miele_lan", f"{FAB}_water_temperature"
+    )
+    await coord._load_leaf_memory()
+    assert coord._wash_usage_leaf.answered
+    assert memory.get(FAB) == {"196": ANSWERED}
+
+
+@pytest.mark.asyncio
+async def test_without_that_sensor_2_196_still_has_to_answer(make_coordinator, memory) -> None:
+    coord = make_coordinator([])
+    await coord._load_leaf_memory()
+    assert not coord._wash_usage_leaf.answered
+    assert memory.get(FAB) == {}

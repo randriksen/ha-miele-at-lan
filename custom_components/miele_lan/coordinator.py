@@ -24,6 +24,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import update_coordinator
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -1344,10 +1345,25 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             self._device_context_unsupported = True
         if known.get("131") == UNSUPPORTED:
             self._notifications_leaf.unsupported()
-        if known.get(str(SERVICE_CONTEXT_LEAF)) == ANSWERED:
+        if known.get(str(SERVICE_CONTEXT_LEAF)) == ANSWERED or self._machine_sensors_registered():
+            # The machine-data sensors are only added once 2/196 answered,
+            # so their registry entries say the same from an earlier run.
             self._wash_usage_leaf.answered = True
+            self._remember_leaf(str(SERVICE_CONTEXT_LEAF), ANSWERED)
         if known:
             _LOGGER.debug("[%s] remembered DOP2 leaves: %s", self.fab, known)
+
+    def _machine_sensors_registered(self) -> bool:
+        """Whether an earlier run added the 2/196 water temperature sensor."""
+        try:
+            return (
+                er.async_get(self.hass).async_get_entity_id(
+                    "sensor", DOMAIN, f"{self.client.route}_water_temperature"
+                )
+                is not None
+            )
+        except Exception:  # noqa: BLE001
+            return False
 
     def _remember_leaf(self, leaf: str, outcome: str | None) -> None:
         """Keep a dishwasher leaf's outcome for the next start, if loaded."""
