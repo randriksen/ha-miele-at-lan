@@ -3409,12 +3409,6 @@
       "door_open": {
         "name": "Door"
       },
-      "rinse_aid_low": {
-        "name": "Rinse aid low"
-      },
-      "salt_low": {
-        "name": "Salt low"
-      },
       "powerdisk_inserted": {
         "name": "PowerDisk inserted"
       },

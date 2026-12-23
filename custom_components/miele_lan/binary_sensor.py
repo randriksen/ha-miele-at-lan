@@ -38,10 +38,7 @@ from .wash_usage import (
     ROW_DRAIN_PUMP,
     ROW_HEATER,
     ROW_POWERDISK_DOSING,
-    ROW_RINSE_AID,
-    ROW_SALT_CONTACT,
     powerdisk_inserted,
-    refill_wanted,
 )
 
 ALL_TYPES: tuple[MieleAppliance, ...] = tuple(MieleAppliance)
@@ -64,27 +61,13 @@ DISHWASHER_OPTION_KEYS: tuple[str, ...] = (
 @dataclass(frozen=True, kw_only=True)
 class MieleLanMachineBinarySensorDescription(BinarySensorEntityDescription):
     is_on_fn: Callable[[dict[int, int]], bool | None]
-    # Refills, the disk and the door keep their last state while the
-    # dishwasher is off. Everything else is off then.
+    # The disk and the door keep their last state while the dishwasher is
+    # off. Everything else is off then.
     keeps_value: bool = False
 
 
 # From the live machine data in 2/196 (see wash_usage.py).
 MACHINE_BINARY_SENSORS: tuple[MieleLanMachineBinarySensorDescription, ...] = (
-    MieleLanMachineBinarySensorDescription(
-        key="rinse_aid_low",
-        translation_key="rinse_aid_low",
-        device_class=BinarySensorDeviceClass.PROBLEM,
-        is_on_fn=lambda r: refill_wanted(r, ROW_RINSE_AID),
-        keeps_value=True,
-    ),
-    MieleLanMachineBinarySensorDescription(
-        key="salt_low",
-        translation_key="salt_low",
-        device_class=BinarySensorDeviceClass.PROBLEM,
-        is_on_fn=lambda r: refill_wanted(r, ROW_SALT_CONTACT),
-        keeps_value=True,
-    ),
     MieleLanMachineBinarySensorDescription(
         key="powerdisk_inserted",
         translation_key="powerdisk_inserted",

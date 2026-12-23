@@ -26,12 +26,15 @@ from .const import (
 from .dop2 import _walk_fields
 
 # Both compared with the Miele cloud's whole litres and tenths of a kWh on a
-# G7365. The flow meter is a property of the part, the heater of the model.
-FLOW_PULSES_PER_LITRE = 250
-HEATER_POWER_KW = 1.85
+# G7365, over two whole Automatic washes (10.6 L / 1.02 kWh at 250 pulses and
+# 1.85 kW, against 9 L / 1.1 kWh and 9 L / 1.2 kWh). The cloud rounds down,
+# so these are the middle of what fits. The flow meter is a property of the
+# part, the heater of the model.
+FLOW_PULSES_PER_LITRE = 280
+HEATER_POWER_KW = 2.0
 
-# Contacts that open when the appliance wants a refill. A G7365 asked for rinse
-# aid while RinseAid was 0. SaltContact works the same way by its name only.
+# Named after refill contacts, but on a G7365 RinseAid stayed 0 from a nearly
+# empty tank to a full one, so neither is shown.
 ROW_SALT_CONTACT = 3
 ROW_RINSE_AID = 4
 ROW_DOOR_CLOSED = 5

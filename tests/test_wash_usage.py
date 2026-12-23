@@ -13,7 +13,11 @@ from custom_components.miele_lan import binary_sensor as binary_mod
 from custom_components.miele_lan import coordinator as coordinator_mod
 from custom_components.miele_lan import sensor as sensor_mod
 from custom_components.miele_lan.const import MieleAppliance
-from custom_components.miele_lan.wash_usage import WashUsage, parse_service_attributes
+from custom_components.miele_lan.wash_usage import (
+    FLOW_PULSES_PER_LITRE,
+    WashUsage,
+    parse_service_attributes,
+)
 from tests.support import fake_entry, fixture_bytes, fixture_json
 
 FAB = "000000000001"
@@ -56,7 +60,7 @@ def test_recorded_wash_matches_the_cloud() -> None:
 
 def test_last_fill_of_the_previous_wash_is_not_counted() -> None:
     usage = _started()
-    for t, flow in enumerate((769, 769, 0, 100, 250)):
+    for t, flow in enumerate((769, 769, 0, 100, FLOW_PULSES_PER_LITRE)):
         usage.add_sample(_rows(0, flow), t * 15)
     assert usage.litres == 1.0
 
@@ -64,7 +68,7 @@ def test_last_fill_of_the_previous_wash_is_not_counted() -> None:
 def test_a_new_programme_starts_from_zero_but_a_pause_does_not() -> None:
     usage = _started()
     usage.add_sample(_rows(1, 0), 0)
-    usage.add_sample(_rows(1, 500), 15)
+    usage.add_sample(_rows(1, 2 * FLOW_PULSES_PER_LITRE), 15)
     for status in (2, 5, 6, 5):
         usage.set_status(status)
     assert usage.litres == 2.0
@@ -87,7 +91,7 @@ def test_restart_in_the_middle_of_a_wash_continues() -> None:
     usage.restore(litres=5.0, energy_kwh=0.4)
     usage.set_status(5)
     usage.add_sample(_rows(0, 100), 0)
-    usage.add_sample(_rows(0, 350), 15)
+    usage.add_sample(_rows(0, 100 + FLOW_PULSES_PER_LITRE), 15)
     assert (usage.litres, usage.energy_kwh) == (6.0, 0.4)
 
 
@@ -219,8 +223,6 @@ async def test_machine_binary_sensors(make) -> None:
     assert not binary_mod._new_machine_entities(coord, created)
     # The capture: switched on, door open, PowerDisk in, nothing to refill.
     assert {k: e.is_on for k, e in new.items()} == {
-        "rinse_aid_low": False,
-        "salt_low": False,
         "powerdisk_inserted": True,
         "door_contact": True,
         "heating": False,
@@ -229,15 +231,15 @@ async def test_machine_binary_sensors(make) -> None:
         "powerdisk_dosing": False,
     }
     usage = coord.data.wash_usage
-    # A G7365 that asked for rinse aid, dosing.
+    # A G7365 dosing.
     usage.rows = {3: 1, 4: 0, 5: 1, 12: 1, 13: 1, 14: 1, 29: 0, 41: 1}
     on = {k for k, e in new.items() if e.is_on}
     assert on == {
-        "rinse_aid_low", "powerdisk_inserted", "heating", "draining", "drying_fan",
+        "powerdisk_inserted", "heating", "draining", "drying_fan",
         "powerdisk_dosing",
     }
     usage.set_status(1)
-    assert {k for k, e in new.items() if e.is_on} == {"rinse_aid_low", "powerdisk_inserted"}
+    assert {k for k, e in new.items() if e.is_on} == {"powerdisk_inserted"}
     usage.rows = {29: 0, 41: 0}
     assert new["powerdisk_inserted"].is_on is False
 
@@ -259,7 +261,7 @@ async def test_kept_values_survive_a_restart(make, monkeypatch) -> None:
         monkeypatch.setattr(entity, "async_get_last_state", last)
         await entity.async_added_to_hass()
         seen[d.key] = entity.is_on
-    assert seen["rinse_aid_low"] is True
+    assert seen["powerdisk_inserted"] is True
     assert seen["heating"] is False
 
 
@@ -271,7 +273,7 @@ def test_switched_on_without_a_programme_adds_nothing() -> None:
     usage.add_sample(_rows(1, 900), 15)
     assert (usage.litres, usage.energy_kwh) == (None, None)
     usage.set_status(5)
-    usage.add_sample(_rows(0, 250), 30)
+    usage.add_sample(_rows(0, FLOW_PULSES_PER_LITRE), 30)
     assert usage.litres == 1.0
 
 

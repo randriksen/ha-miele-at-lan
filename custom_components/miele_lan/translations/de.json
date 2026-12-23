@@ -3409,12 +3409,6 @@
       "door_open": {
         "name": "Tür"
       },
-      "rinse_aid_low": {
-        "name": "Klarspüler niedrig"
-      },
-      "salt_low": {
-        "name": "Salz niedrig"
-      },
       "powerdisk_inserted": {
         "name": "PowerDisk eingesetzt"
       },
