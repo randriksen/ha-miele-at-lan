@@ -88,6 +88,7 @@ from .dop2 import (
     parse_program_list,
 )
 from .enrollment import EnrolledDevice
+from .leaf_memory import ANSWERED, UNSUPPORTED, LeafMemory, async_get_leaf_memory
 from .polling import POLL_FALLBACK_INTERVAL, PUSH_STALE_AFTER, decide_poll_interval
 from .push_listener import PushEvent
 from .state_debug_log import render_state_for_log
@@ -326,6 +327,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         self._notifications_last_try: float = float("-inf")
         self._notifications_leaf = LeafState()
         self._wash_usage_leaf = LeafState()
+        self._leaf_memory: LeafMemory | None = None
         self._wash_usage_unsub: Callable[[], None] | None = None
         self._hood_filters_last_fetch: float = float("-inf")
         self._hood_filters_unsupported: bool = False
@@ -640,6 +642,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             # sensor._new_late_entities and its binary_sensor/select
             # counterparts).
             if self._poll_ever_succeeded:
+                await self._load_leaf_memory()
                 await self._maybe_refresh_hours_of_operation()
                 await self._maybe_refresh_device_context()
                 await self._maybe_fetch_program_list()
@@ -839,6 +842,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             self._device_context_miss_cycles += 1
             if self._device_context_miss_cycles >= DEVICE_CONTEXT_MAX_MISS_CYCLES:
                 self._device_context_unsupported = True
+                self._remember_leaf("1585", UNSUPPORTED)
                 # Clear the cached context so consumers report unknown
                 # rather than frozen stale levels until the next reload.
                 self._data.device_context = {}
@@ -907,6 +911,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             return
         if st in (403, 404):
             self._device_context_unsupported = True
+            self._remember_leaf("1585", UNSUPPORTED)
             # Same reason as the miss-latch above: stale data out.
             self._data.device_context = {}
             _LOGGER.debug(
@@ -925,6 +930,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             _miss(f"HTTP {st} after wake" if first_read else f"HTTP {st}")
             return
         self._device_context_miss_cycles = 0
+        self._remember_leaf("1585", None)
         self._store_device_context(body)
 
     async def _quick_refresh_device_context(self) -> None:
@@ -1117,6 +1123,8 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             self._notifications_leaf.unsupported()
         else:
             self._notifications_leaf.miss()
+        if self._notifications_leaf.stopped:
+            self._remember_leaf("131", UNSUPPORTED)
         _LOGGER.debug(
             "[%s] DOP2 2/131 gave no notifications (HTTP %d, %d bytes), miss %d/%d",
             self.fab, st, len(body), self._notifications_leaf.misses, LEAF_MAX_MISSES,
@@ -1316,6 +1324,37 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             and not self._wash_usage_leaf.stopped
         )
 
+    async def _load_leaf_memory(self) -> None:
+        """Apply what this dishwasher's optional leaves did before a restart.
+
+        Once, with the first poll that does the optional reads. A leaf that
+        timed out before is not probed again: every probe stalls an EK037's
+        HTTP server, and during a wash that made the 2/196 reads give up.
+        """
+        if self._leaf_memory is not None or self.device_type not in DISHWASHER_FAMILY:
+            return
+        try:
+            memory = await async_get_leaf_memory(self.hass)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("[%s] leaf memory not loaded: %s", self.fab, err)
+            return
+        self._leaf_memory = memory
+        known = memory.get(self.fab)
+        if known.get("1585") == UNSUPPORTED:
+            self._device_context_unsupported = True
+        if known.get("131") == UNSUPPORTED:
+            self._notifications_leaf.unsupported()
+        if known.get(str(SERVICE_CONTEXT_LEAF)) == ANSWERED:
+            self._wash_usage_leaf.answered = True
+        if known:
+            _LOGGER.debug("[%s] remembered DOP2 leaves: %s", self.fab, known)
+
+    def _remember_leaf(self, leaf: str, outcome: str | None) -> None:
+        """Keep a dishwasher leaf's outcome for the next start, if loaded."""
+        memory = getattr(self, "_leaf_memory", None)
+        if memory is not None:
+            memory.remember(self.fab, leaf, outcome)
+
     @callback
     def _follow_wash(self) -> None:
         """Start reading 2/196 once it is switched on. Each read plans the next."""
@@ -1362,6 +1401,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         delay = WASH_USAGE_INTERVAL
         if rows is not None:
             self._wash_usage_leaf.answered = True
+            self._remember_leaf(str(SERVICE_CONTEXT_LEAF), ANSWERED)
             self._data.wash_usage.add_sample(rows, time.monotonic())
             self.async_update_listeners()
         else:
