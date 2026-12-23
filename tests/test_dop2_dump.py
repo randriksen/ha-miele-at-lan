@@ -326,6 +326,14 @@ def test_redact_serials_leaves_a_body_without_serial_unchanged(
     assert redact_serials(body, serials) == body
 
 
+def test_an_extended_state_of_only_digits_is_kept() -> None:
+    from custom_components.miele_lan.dop2_dump import redact_serials
+
+    blob = b"05000000010000086500" * 6 + b"000002050000"
+    body = b'{"Status":5,"ExtendedState":"' + blob + b'","Light":0}'
+    assert redact_serials(body, set()) == body
+
+
 def test_short_fab_number_is_replaced_in_place_and_never_globally() -> None:
     from custom_components.miele_lan.dop2_dump import redact_serials
 

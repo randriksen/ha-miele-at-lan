@@ -34,8 +34,10 @@ _FAB_NUMBER_VALUE = re.compile(rb'"FabNumber"\s*:\s*"([^"]*)"')
 # only replaced where it stands as a FabNumber value.
 _MIN_GLOBAL_SERIAL_LENGTH = 6
 # The SuperVision roster names every appliance of the household by its fab,
-# as a key and in a link, including ones Miele@LAN does not know.
-_DIGITS_STRING = re.compile(rb'"(\d{10,})(?=["/])')
+# as a key and in a link, including ones Miele@LAN does not know. Fabs are
+# at most 16 digits; a longer run is a hex blob that happens to hold no
+# letters, such as a hob's ExtendedState.
+_DIGITS_STRING = re.compile(rb'"(\d{10,16})(?=["/])')
 
 
 def redact_serials(body: bytes, serials: Iterable[str]) -> bytes:
