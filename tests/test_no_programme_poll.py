@@ -21,7 +21,7 @@ FAB = "000000000001"
         (MieleAppliance.FREEZER, POLL_FALLBACK_INTERVAL),
         (MieleAppliance.WINE_CABINET, POLL_FALLBACK_INTERVAL),
         (MieleAppliance.HOOD, POLL_FALLBACK_INTERVAL),
-        (MieleAppliance.HOB_INDUCTION, POLL_ACTIVE_INTERVAL),
+        # Test build: hobs are not polled after the first read (test_hob_poll_pause).
         (MieleAppliance.OVEN, POLL_ACTIVE_INTERVAL),
         (MieleAppliance.DISHWASHER, POLL_ACTIVE_INTERVAL),
     ],

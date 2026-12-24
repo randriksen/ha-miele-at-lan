@@ -692,6 +692,14 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         to catch either way, so they stay on the slow interval regardless.
         A channel that has gone quiet for PUSH_STALE_AFTER no longer counts.
         """
+        if self.device_type in HOB_FAMILY:
+            # Test build: a hob is read once at start and then left alone,
+            # to see whether regular polling makes its network module drop
+            # off Wi-Fi (KMDA7676, EK039W, three times in five days).
+            if self.update_interval is not None:
+                _LOGGER.info("[%s] test build: hob polled once, no further polls", self.fab)
+                self.update_interval = None
+            return
         is_push_active = (
             self.push_mode == "push:active"
             and self._last_push_at is not None
