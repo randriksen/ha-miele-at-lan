@@ -89,6 +89,7 @@ from .dop2 import (
     parse_program_list,
 )
 from .enrollment import EnrolledDevice
+from .extended_state import hob_fault_code
 from .leaf_memory import ANSWERED, UNSUPPORTED, LeafMemory, async_get_leaf_memory
 from .polling import POLL_FALLBACK_INTERVAL, PUSH_STALE_AFTER, decide_poll_interval
 from .push_listener import PushEvent
@@ -329,6 +330,8 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         self._notifications_leaf = LeafState()
         self._wash_usage_leaf = LeafState()
         self._leaf_memory: LeafMemory | None = None
+        # Last hob ExtendedState logged as a fault, so a fault is logged once.
+        self._logged_fault_state: str | None = None
         self._wash_usage_unsub: Callable[[], None] | None = None
         self._hood_filters_last_fetch: float = float("-inf")
         self._hood_filters_unsupported: bool = False
@@ -616,6 +619,7 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
                 "[%s] polled /State: %s",
                 self.fab, render_state_for_log(polled),
             )
+            self._log_hob_fault()
             if not self._ident_loaded:
                 ident = await self._fetch_full_ident()
                 self._data.ident = ident
@@ -679,6 +683,36 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         self._poll_ever_succeeded = True
         self._apply_adaptive_poll_interval()
         return self._data
+
+    def _log_hob_fault(self) -> None:
+        """Log a hob's raw fault data once while it reports a fault.
+
+        The cloud and the app only say "fault"; the hob's own numbers are in
+        ExtendedState (see `hob_fault_code`). The whole /State is logged at
+        warning level so the bytes can be compared with the hob's display
+        later, once per distinct blob, and the end of the fault once.
+        """
+        if self.device_type not in HOB_FAMILY:
+            return
+        state = self._data.state
+        blob = state.get("ExtendedState")
+        code = hob_fault_code(blob)
+        faulted = bool(state.get("SignalFailure")) or code not in (None, "none")
+        if not faulted:
+            if self._logged_fault_state is not None:
+                _LOGGER.warning("[%s] hob fault cleared (fault code now %s)", self.fab, code)
+                self._logged_fault_state = None
+            return
+        key = f"{state.get('SignalFailure')}|{blob}"
+        if key == self._logged_fault_state:
+            return
+        self._logged_fault_state = key
+        _LOGGER.warning(
+            "[%s] hob reports a fault: fault code %s, SignalFailure %s, "
+            "ExtendedState %s, /State %s",
+            self.fab, code, state.get("SignalFailure"), blob,
+            render_state_for_log(state),
+        )
 
     def _apply_adaptive_poll_interval(self) -> None:
         """Speed up polling for appliances push never actually reaches.

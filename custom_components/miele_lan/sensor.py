@@ -35,6 +35,7 @@ from . import MieleLanConfigEntry
 from . import enums
 from .extended_state import (
     EXTRACTOR_SPEED_LABELS,
+    hob_fault_code,
     hob_zone_count,
     is_dop1_dishwasher_extended_state,
     is_dop1_hood_extended_state,
@@ -463,6 +464,17 @@ SENSOR_TYPES: tuple[MieleLanSensorDef, ...] = (
             value_fn=lambda s: parse_kmda7876_extractor_speed(s.get("ExtendedState")),
         ),
         supported_fn=lambda coord: coord.hob_extractor_speed_supported,
+    ),
+    # Hob fault bytes (CommonError + per-zone ErrorHint) from ExtendedState.
+    # The cloud and the app only say "fault"; these are the hob's own numbers.
+    MieleLanSensorDef(
+        types=HOB_FAMILY,
+        description=MieleLanSensorDescription(
+            key="fault_code",
+            translation_key="fault_code",
+            icon="mdi:alert-circle-outline",
+            value_fn=lambda s: hob_fault_code(s.get("ExtendedState")),
+        ),
     ),
     # Status — every device
     MieleLanSensorDef(

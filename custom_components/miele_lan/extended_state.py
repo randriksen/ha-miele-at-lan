@@ -199,6 +199,29 @@ def parse_hob_extended_state(hex_str: str | None) -> HobExtended | None:
     )
 
 
+def hob_fault_code(hex_str: str | None) -> str | None:
+    """The hob's own fault bytes from `ExtendedState`, as plain text.
+
+    `CommonError` (byte 5) is the cooktop-wide error and `ErrorHintZone<n>`
+    (byte 10+3n) the per-zone one, raw as the appliance sends them. Miele
+    does not publish what the numbers mean, so they are shown as numbers:
+    "none" when every byte is 0, else e.g. "general 12, zone 2: 5".
+    None when the blob is missing or unparseable.
+    """
+    ext = parse_hob_extended_state(hex_str)
+    if ext is None:
+        return None
+    parts: list[str] = []
+    if ext.common_error:
+        parts.append(f"general {ext.common_error}")
+    parts.extend(
+        f"zone {n}: {zone.error_hint}"
+        for n, zone in enumerate(ext.zones, start=1)
+        if zone.error_hint
+    )
+    return ", ".join(parts) if parts else "none"
+
+
 def hob_zone_count(state: dict) -> int:
     """Number of cooking zones for gating per-zone entities, from `/State`.
 

@@ -3341,6 +3341,9 @@
       "charcoal_filter": {
         "name": "Kohlefilter"
       },
+      "fault_code": {
+        "name": "Fehlercode"
+      },
       "extractor_speed": {
         "name": "Abluftstufe",
         "state": {

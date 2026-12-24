@@ -3341,6 +3341,9 @@
       "charcoal_filter": {
         "name": "Charcoal filter"
       },
+      "fault_code": {
+        "name": "Fault code"
+      },
       "extractor_speed": {
         "name": "Extractor speed",
         "state": {
