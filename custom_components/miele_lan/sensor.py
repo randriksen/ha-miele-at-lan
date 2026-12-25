@@ -9,6 +9,7 @@ multi-zone temperatures, a dryer gets program/phase/remaining-time, etc.
 from __future__ import annotations
 
 import datetime as _dt
+from time import monotonic as _monotonic
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -24,6 +25,7 @@ from homeassistant.const import (
     REVOLUTIONS_PER_MINUTE,
     EntityCategory,
     UnitOfEnergy,
+    UnitOfPower,
     UnitOfTemperature,
     UnitOfTime,
     UnitOfVolume,
@@ -33,6 +35,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import MieleLanConfigEntry
 from . import enums
+from .hob_power import CALIBRATED_HOB_MODELS, EnergyIntegrator, estimated_hob_watts
 from .extended_state import (
     EXTRACTOR_SPEED_LABELS,
     hob_fault_code,
@@ -1634,6 +1637,9 @@ async def async_setup_entry(
         entry.async_on_unload(
             coord.async_add_listener(_late_entity_adder(coord, created, async_add_entities))
         )
+        if dt in HOB_FAMILY:
+            entities.append(MieleLanHobPowerSensor(coord))
+            entities.append(MieleLanHobEnergySensor(coord))
         # Diagnostic push-mode sensor — applies to every appliance.
         entities.append(MieleLanPushStateSensor(coord))
         return entities
@@ -1897,6 +1903,83 @@ class MieleLanWashUsageSensor(MieleLanEntity, RestoreSensor):
     def native_value(self) -> float | None:
         usage = self.coordinator.data.wash_usage
         return usage.litres if self._is_water else usage.energy_kwh
+
+
+def hob_estimated_watts(coord: MieleLanCoordinator) -> float | None:
+    """Estimated hob power from the zone levels and extractor (hob_power)."""
+    if not coord.data or not coord.data.state:
+        return None
+    state = coord.data.state
+    labels = [_hob_plate_step(state, zone) for zone in range(hob_zone_count(state))]
+    extractor = (
+        parse_kmda7876_extractor_speed(state.get("ExtendedState"))
+        if coord.hob_extractor_speed_supported
+        else None
+    )
+    return estimated_hob_watts(labels, extractor)
+
+
+def _hob_calibrated(coord: MieleLanCoordinator) -> bool:
+    return model_name(coord.data.ident if coord.data else {}) in CALIBRATED_HOB_MODELS
+
+
+class MieleLanHobPowerSensor(MieleLanEntity, SensorEntity):
+    """Estimated power of a hob, from its zone levels (see hob_power)."""
+
+    def __init__(self, coordinator: MieleLanCoordinator) -> None:
+        super().__init__(coordinator, "estimated_power")
+        self.entity_description = SensorEntityDescription(
+            key="estimated_power",
+            translation_key="hob_estimated_power",
+            device_class=SensorDeviceClass.POWER,
+            native_unit_of_measurement=UnitOfPower.WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_registry_enabled_default=_hob_calibrated(coordinator),
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        return hob_estimated_watts(self.coordinator)
+
+
+class MieleLanHobEnergySensor(MieleLanEntity, RestoreSensor):
+    """Running total of the estimated hob power, in kWh.
+
+    Adds up each poll's estimated power until the next poll and keeps the
+    total across restarts, for the Energy dashboard.
+    """
+
+    def __init__(self, coordinator: MieleLanCoordinator) -> None:
+        super().__init__(coordinator, "estimated_energy")
+        self.entity_description = SensorEntityDescription(
+            key="estimated_energy",
+            translation_key="hob_estimated_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            suggested_display_precision=2,
+            entity_registry_enabled_default=_hob_calibrated(coordinator),
+        )
+        self._integrator = EnergyIntegrator()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_sensor_data()
+        if last is not None and isinstance(last.native_value, (int, float)):
+            self._integrator.kwh = float(last.native_value)
+        self._integrator.add(_monotonic(), hob_estimated_watts(self.coordinator))
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        if self.coordinator.last_update_success:
+            self._integrator.add(_monotonic(), hob_estimated_watts(self.coordinator))
+        else:
+            self._integrator.pause()
+        super()._handle_coordinator_update()
+
+    @property
+    def native_value(self) -> float:
+        return round(self._integrator.kwh, 3)
 
 
 class MieleLanMachineSensor(MieleLanEntity, SensorEntity):

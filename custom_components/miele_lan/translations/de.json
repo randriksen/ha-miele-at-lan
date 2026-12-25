@@ -3341,6 +3341,12 @@
       "charcoal_filter": {
         "name": "Kohlefilter"
       },
+      "hob_estimated_power": {
+        "name": "Geschätzte Leistung"
+      },
+      "hob_estimated_energy": {
+        "name": "Geschätzte Energie"
+      },
       "fault_code": {
         "name": "Fehlercode"
       },
