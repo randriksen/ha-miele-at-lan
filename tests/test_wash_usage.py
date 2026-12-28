@@ -225,6 +225,7 @@ async def test_machine_binary_sensors(make) -> None:
     assert {k: e.is_on for k, e in new.items()} == {
         "powerdisk_inserted": True,
         "door_contact": True,
+        "auto_door_open": False,
         "heating": False,
         "draining": False,
         "drying_fan": False,
@@ -238,6 +239,8 @@ async def test_machine_binary_sensors(make) -> None:
         "powerdisk_inserted", "heating", "draining", "drying_fan",
         "powerdisk_dosing",
     }
+    usage.rows = {**usage.rows, 24: 3}
+    assert new["auto_door_open"].is_on is True
     usage.set_status(1)
     assert {k for k, e in new.items() if e.is_on} == {"powerdisk_inserted"}
     usage.rows = {29: 0, 41: 0}

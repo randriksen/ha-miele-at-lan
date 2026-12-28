@@ -38,6 +38,7 @@ from .wash_usage import (
     ROW_DRAIN_PUMP,
     ROW_HEATER,
     ROW_POWERDISK_DOSING,
+    auto_door_open,
     powerdisk_inserted,
 )
 
@@ -81,6 +82,14 @@ MACHINE_BINARY_SENSORS: tuple[MieleLanMachineBinarySensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         is_on_fn=lambda r: None if ROW_DOOR_CLOSED not in r else not r[ROW_DOOR_CLOSED],
         keeps_value=True,
+    ),
+    # Off again once the dishwasher switches off: from then on nothing says
+    # whether the door is still ajar.
+    MieleLanMachineBinarySensorDescription(
+        key="auto_door_open",
+        translation_key="auto_door_open",
+        device_class=BinarySensorDeviceClass.DOOR,
+        is_on_fn=auto_door_open,
     ),
     *(
         MieleLanMachineBinarySensorDescription(

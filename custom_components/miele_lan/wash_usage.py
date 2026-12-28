@@ -44,6 +44,10 @@ ROW_HEATER = 14
 ROW_WATER_TEMPERATURE = 15  # 0.1 °C
 ROW_FLOW_METER = 17
 ROW_PUMP_SPEED = 22  # rpm
+# Door opener (AutoOpen) position on a G7365: 1 shut, 0 while it moves,
+# 3 once it has pushed the door ajar for drying.
+ROW_DOOR_OPENER = 24
+DOOR_OPENER_OPEN = 3
 ROW_POWERDISK = 29
 ROW_POWERDISK_DOSING = 41
 
@@ -166,3 +170,9 @@ class WashUsage:
                 self.heater_seconds = (self.heater_seconds or 0.0) + gap
         self._heater_on = bool(rows[ROW_HEATER])
         self._sampled_at = now
+
+
+def auto_door_open(rows: dict[int, int]) -> bool:
+    """Whether the door opener has pushed the door ajar for drying; False
+    without machine data (switched off, or not read yet)."""
+    return rows.get(ROW_DOOR_OPENER) == DOOR_OPENER_OPEN
