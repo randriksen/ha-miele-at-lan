@@ -191,3 +191,49 @@ async def test_without_that_sensor_2_196_still_has_to_answer(make_coordinator, m
     await coord._load_leaf_memory()
     assert not coord._wash_usage_leaf.answered
     assert memory.get(FAB) == {}
+
+
+# --- 2/131 that answered once is not given up later --------------------------
+# On the G7365 2/131 answered for days (rinse aid, close door), then timed out
+# during a restart mid-wash, was latched unsupported and remembered, and the
+# notifications never came back.
+
+@pytest.mark.asyncio
+async def test_a_notifications_answer_is_remembered(make_coordinator, memory, monkeypatch) -> None:
+    from tests.test_dishwasher_notifications import G7655_EMPTY
+
+    coord = make_coordinator([(200, G7655_EMPTY)])
+    await coord._load_leaf_memory()
+    monkeypatch.setattr(coordinator_mod.time, "monotonic", lambda: 1e6)
+    await coord._maybe_refresh_notifications()
+    assert coord.data.notifications is not None
+    assert coord._notifications_leaf.answered
+    assert memory.get(FAB) == {"131": ANSWERED}
+
+
+@pytest.mark.asyncio
+async def test_a_remembered_answer_survives_later_misses(make_coordinator, memory, monkeypatch) -> None:
+    memory._data = {FAB: {"131": {"outcome": ANSWERED, "at": 9e12}}}
+    coord = make_coordinator([NetworkTimeoutError("timeout")] * (LEAF_MAX_MISSES + 1))
+    await coord._load_leaf_memory()
+    now = {"t": 1000.0}
+    monkeypatch.setattr(coordinator_mod.time, "monotonic", lambda: now["t"])
+    for _ in range(LEAF_MAX_MISSES + 1):
+        now["t"] += 3600
+        await coord._maybe_refresh_notifications()
+    assert not coord._notifications_leaf.stopped
+    assert memory.get(FAB) == {"131": ANSWERED}
+
+
+@pytest.mark.asyncio
+async def test_a_notification_event_from_an_earlier_run_lifts_a_remembered_latch(
+    make_coordinator, memory
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    memory._data = {FAB: {"131": {"outcome": UNSUPPORTED, "at": 9e12}}}
+    coord = make_coordinator([])
+    er.async_get(coord.hass).async_get_or_create("event", "miele_lan", f"{FAB}_notification")
+    await coord._load_leaf_memory()
+    assert not coord._notifications_leaf.stopped
+    assert memory.get(FAB) == {"131": ANSWERED}

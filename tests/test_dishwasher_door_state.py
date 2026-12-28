@@ -202,3 +202,30 @@ async def test_door_state_is_cleared_while_the_dishwasher_is_off(make_coordinato
     await coord._maybe_refresh_device_context()
     assert len(coord.client.transport.calls) == 1
     assert coord._data.door_state is None
+
+
+# ------------------------------------------- door contact from 2/196 (G7365)
+# The G7365 answers neither SignalDoor nor 2/1585, but row 5 of the live
+# machine data (1 = closed) follows the door while the machine is on.
+def _with_rows(status: int, rows: dict[int, int]) -> MieleLanData:
+    data = MieleLanData(state={"SignalDoor": False, "Status": status})
+    data.wash_usage.rows = rows
+    return data
+
+
+def test_door_open_from_machine_data_door_contact() -> None:
+    assert _door_open(_with_rows(5, {5: 0})) is True
+
+
+def test_door_closed_from_machine_data_door_contact() -> None:
+    assert _door_open(_with_rows(5, {5: 1})) is False
+
+
+def test_machine_data_does_not_count_while_off() -> None:
+    assert _door_open(_with_rows(1, {5: 0})) is False
+
+
+def test_door_state_wins_over_machine_data_when_read() -> None:
+    data = _with_rows(5, {5: 0})
+    data.door_state = 2
+    assert _door_open(data) is False

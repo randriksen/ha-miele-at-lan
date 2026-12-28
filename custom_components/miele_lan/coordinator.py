@@ -1149,10 +1149,16 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         st, body, outcome, parsed = await self._read_notifications()
         if parsed is not None:
             self._data.notifications = parsed
+            self._notifications_leaf.answered = True
+            self._remember_leaf("131", ANSWERED)
             return
         if answered or outcome is ReadOutcome.EMPTY_500:
             # An empty 500 is a network module that is asleep (G7655); it
             # costs no stall and says nothing about the leaf.
+            return
+        if self._notifications_leaf.answered:
+            # It answered before (this run or an earlier one): a failed read
+            # is the module being busy, not a missing leaf.
             return
         if outcome is ReadOutcome.UNSUPPORTED:
             self._notifications_leaf.unsupported()
@@ -1377,7 +1383,12 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
         known = memory.get(self.fab)
         if known.get("1585") == UNSUPPORTED:
             self._device_context_unsupported = True
-        if known.get("131") == UNSUPPORTED:
+        if known.get("131") == ANSWERED or self._notification_entity_registered():
+            # It answered in an earlier run, so a later run's misses (a busy
+            # or recovering module) do not make it unsupported.
+            self._notifications_leaf.answered = True
+            self._remember_leaf("131", ANSWERED)
+        elif known.get("131") == UNSUPPORTED:
             self._notifications_leaf.unsupported()
         if known.get(str(SERVICE_CONTEXT_LEAF)) == ANSWERED or self._machine_sensors_registered():
             # The machine-data sensors are only added once 2/196 answered,
@@ -1386,6 +1397,18 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             self._remember_leaf(str(SERVICE_CONTEXT_LEAF), ANSWERED)
         if known:
             _LOGGER.debug("[%s] remembered DOP2 leaves: %s", self.fab, known)
+
+    def _notification_entity_registered(self) -> bool:
+        """Whether an earlier run added the 2/131 notification event."""
+        try:
+            return (
+                er.async_get(self.hass).async_get_entity_id(
+                    "event", DOMAIN, f"{self.client.route}_notification"
+                )
+                is not None
+            )
+        except Exception:  # noqa: BLE001
+            return False
 
     def _machine_sensors_registered(self) -> bool:
         """Whether an earlier run added the 2/196 water temperature sensor."""

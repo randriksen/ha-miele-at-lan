@@ -105,9 +105,17 @@ def _door_open(data: MieleLanData) -> bool:
     # it only follows the door while the machine is on: switched off, it
     # keeps the value it had when it was switched off, usually "open"
     # because the door was open to unload. So it only counts while on.
+    # Others (G7365) answer neither, but the door contact in the live
+    # machine data of 2/196 follows the door while the machine is on; the
+    # rows are emptied when it switches off.
     if data.state.get("SignalDoor"):
         return True
-    return data.state.get("Status") != STATUS_OFF and data.door_state == DOOR_STATE_OPEN
+    if data.state.get("Status") == STATUS_OFF:
+        return False
+    closed = data.wash_usage.rows.get(ROW_DOOR_CLOSED)
+    if closed is not None and data.door_state is None:
+        return not closed
+    return data.door_state == DOOR_STATE_OPEN
 
 
 def _container_empty(ctx: dict[str, Any], index: int) -> bool | None:
