@@ -732,7 +732,11 @@ class MieleLanCoordinator(DataUpdateCoordinator[MieleLanData]):
             and time.time() - self._last_push_at < PUSH_STALE_AFTER
         )
         is_idle = self.device_type in NO_PROGRAMME_FAMILY or is_idle_state(self._data.state)
-        new_interval = decide_poll_interval(is_push_active=is_push_active, is_idle=is_idle)
+        new_interval = decide_poll_interval(
+            is_push_active=is_push_active,
+            is_idle=is_idle,
+            is_hob=self.device_type in HOB_FAMILY,
+        )
         current_interval = self.update_interval.total_seconds()
         if new_interval == current_interval:
             return

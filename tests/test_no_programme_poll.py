@@ -8,7 +8,11 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.miele_lan.const import MieleAppliance
-from custom_components.miele_lan.polling import POLL_ACTIVE_INTERVAL, POLL_FALLBACK_INTERVAL
+from custom_components.miele_lan.polling import (
+    HOB_ACTIVE_INTERVAL,
+    POLL_ACTIVE_INTERVAL,
+    POLL_FALLBACK_INTERVAL,
+)
 
 FAB = "000000000001"
 
@@ -21,7 +25,7 @@ FAB = "000000000001"
         (MieleAppliance.FREEZER, POLL_FALLBACK_INTERVAL),
         (MieleAppliance.WINE_CABINET, POLL_FALLBACK_INTERVAL),
         (MieleAppliance.HOOD, POLL_FALLBACK_INTERVAL),
-        (MieleAppliance.HOB_INDUCTION, POLL_ACTIVE_INTERVAL),
+        (MieleAppliance.HOB_INDUCTION, HOB_ACTIVE_INTERVAL),
         (MieleAppliance.OVEN, POLL_ACTIVE_INTERVAL),
         (MieleAppliance.DISHWASHER, POLL_ACTIVE_INTERVAL),
     ],

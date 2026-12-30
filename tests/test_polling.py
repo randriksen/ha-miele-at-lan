@@ -46,3 +46,9 @@ def test_active_interval_is_meaningfully_faster_but_not_aggressive() -> None:
     every fast poll is a signed request the appliance has to decrypt."""
     assert polling.POLL_ACTIVE_INTERVAL < polling.POLL_FALLBACK_INTERVAL
     assert polling.POLL_ACTIVE_INTERVAL >= 5
+
+
+def test_hob_is_asked_less_often() -> None:
+    assert polling.decide_poll_interval(is_push_active=False, is_idle=False, is_hob=True) == 30
+    assert polling.decide_poll_interval(is_push_active=False, is_idle=True, is_hob=True) == 120
+    assert polling.decide_poll_interval(is_push_active=True, is_idle=False, is_hob=True) == 30

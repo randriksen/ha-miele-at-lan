@@ -24,15 +24,24 @@ POLL_ACTIVE_INTERVAL = 10  # seconds — no push, and mid-programme.
 # oven capture showed gaps of 13-76 s), so a push channel silent this long
 # mid-programme has died and polling takes over.
 PUSH_STALE_AFTER = 300  # seconds
+# Hobs are asked less often. A KMDA7676's Wi-Fi module dropped off the network
+# (cloud too, until its fuse was switched) four times in ten days of 10 s / 60 s
+# polling, after five quiet days before local polling. 30 s still shows a zone
+# change within half a minute and keeps the power estimate close; an idle hob
+# switched on shows up within two minutes.
+HOB_ACTIVE_INTERVAL = 30  # seconds
+HOB_IDLE_INTERVAL = 120  # seconds
 
 
-def decide_poll_interval(*, is_push_active: bool, is_idle: bool) -> int:
+def decide_poll_interval(*, is_push_active: bool, is_idle: bool, is_hob: bool = False) -> int:
     """Pick the poll cadence for the next scheduled refresh.
 
     Fast polling is reserved for appliances with no other channel telling
     us about state changes: idle appliances have nothing to catch, and
     appliances already receiving push don't need the redundant traffic.
     """
+    if is_hob:
+        return HOB_IDLE_INTERVAL if is_idle else HOB_ACTIVE_INTERVAL
     if is_push_active or is_idle:
         return POLL_FALLBACK_INTERVAL
     return POLL_ACTIVE_INTERVAL
@@ -42,5 +51,7 @@ __all__ = [
     "POLL_FALLBACK_INTERVAL",
     "POLL_ACTIVE_INTERVAL",
     "PUSH_STALE_AFTER",
+    "HOB_ACTIVE_INTERVAL",
+    "HOB_IDLE_INTERVAL",
     "decide_poll_interval",
 ]
